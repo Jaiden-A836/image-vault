@@ -37,6 +37,26 @@ pub fn supported_format_names() -> &'static [&'static str] {
     &["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"]
 }
 
+/// Returns a path that does not replace an existing file.
+pub fn unique_output_path(dest: &Path) -> PathBuf {
+    if !dest.exists() {
+        return dest.to_path_buf();
+    }
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let stem = dest
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export");
+    let ext = dest.extension().and_then(|s| s.to_str()).unwrap_or("img");
+    for n in 2..10_000 {
+        let candidate = parent.join(format!("{stem}-{n}.{ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    parent.join(format!("{stem}-dup.{ext}"))
+}
+
 pub fn convert_file(source: &Path, dest: &Path, options: &ConvertOptions) -> VaultResult<()> {
     let img = image::open(source)?;
     if let Some(parent) = dest.parent() {
@@ -82,7 +102,7 @@ pub fn batch_convert(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("image");
-        let dest = output_dir.join(format!("{stem}.{ext}"));
+        let dest = unique_output_path(&output_dir.join(format!("{stem}.{ext}")));
         match convert_file(&src, &dest, options) {
             Ok(()) => report.converted.push(dest),
             Err(e) => report.errors.push((src, e.to_string())),
@@ -136,5 +156,17 @@ mod tests {
     fn parse_formats() {
         assert_eq!(parse_format("PNG"), Some(ImageFormat::Png));
         assert_eq!(parse_format("unknown"), None);
+    }
+
+    #[test]
+    fn unique_output_does_not_replace_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.png");
+        std::fs::write(&path, b"keep").unwrap();
+        let next = unique_output_path(&path);
+        assert_ne!(next, path);
+        assert!(!next.exists());
+        std::fs::write(&path, b"keep").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep");
     }
 }

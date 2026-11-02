@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use crossterm::event::{self, Event, KeyEventKind, MouseEventKind};
+use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -58,16 +58,7 @@ fn run_loop(
         if event::poll(timeout)? {
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => app.handle_key(key),
-                Event::Mouse(mouse)
-                    if mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left)
-                        && mouse.row <= 2 =>
-                {
-                    app.mode = match mouse.column / 10 {
-                        0 => image_vault::app::AppMode::Library,
-                        1 => image_vault::app::AppMode::Viewer,
-                        _ => image_vault::app::AppMode::Convert,
-                    };
-                }
+                Event::Mouse(mouse) => app.handle_mouse(mouse),
                 _ => {}
             }
         }

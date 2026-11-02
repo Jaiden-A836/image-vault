@@ -1,6 +1,6 @@
 //! Application state, input handling, and mode switching.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::config::VaultPaths;
 use crate::convert::{
     batch_convert, default_dest_name, export_edited, image_format_from_record, parse_format,
-    validate_quality, ConvertOptions,
+    unique_output_path, validate_quality, ConvertOptions,
 };
 use crate::editor::ops::EditOp;
 use crate::editor::EditDocument;
@@ -20,7 +20,7 @@ use crate::library::models::Collection;
 use crate::library::{
     delete_library_file, rename_library_file, ImageFilter, ImageLibrary, ImageRecord,
 };
-use crate::render::RenderService;
+use crate::render::{RenderService, RenderSlot};
 use crate::worker::ThumbnailWorker;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,9 +75,17 @@ pub struct AppState {
     pub thumb_worker: ThumbnailWorker,
     pub editor: Option<EditDocument>,
     pub viewer_protocol: Option<Arc<Protocol>>,
+    pub library_protocol: Option<Arc<Protocol>>,
     pub viewer_render_path: Option<PathBuf>,
     pub viewer_tag: u64,
+    pub library_tag: u64,
     pub viewer_zoom: f32,
+    pub preview_cells: Option<(u16, u16)>,
+    pub library_cells: Option<(u16, u16)>,
+    pub list_hit: Option<(u16, u16)>,
+    pub list_scroll: usize,
+    pub import_queue: VecDeque<PathBuf>,
+    pub import_stats: (usize, usize, usize),
     pub viewer_tool: ViewerTool,
     pub selection_rect: SelectionRect,
     pub preview_edits: bool,
@@ -90,6 +98,7 @@ pub enum InputMode {
     ImportPath,
     Rename,
     SetOutputDir,
+    CollectionName,
 }
 
 impl AppState {
@@ -117,9 +126,17 @@ impl AppState {
             thumb_worker: ThumbnailWorker::default(),
             editor: None,
             viewer_protocol: None,
+            library_protocol: None,
             viewer_render_path: None,
             viewer_tag: 1,
+            library_tag: 1,
             viewer_zoom: 1.0,
+            preview_cells: None,
+            library_cells: None,
+            list_hit: None,
+            list_scroll: 0,
+            import_queue: VecDeque::new(),
+            import_stats: (0, 0, 0),
             viewer_tool: ViewerTool::Navigate,
             selection_rect: SelectionRect::default(),
             preview_edits: false,
@@ -178,8 +195,13 @@ impl AppState {
         }
     }
 
-    pub fn invalidate_viewer(&mut self) {
+    fn clear_viewer_frame(&mut self) {
         self.viewer_protocol = None;
+        self.preview_cells = None;
+    }
+
+    pub fn invalidate_viewer(&mut self) {
+        self.clear_viewer_frame();
         self.viewer_tag = self.viewer_tag.wrapping_add(1);
         if let Some(ed) = self.editor.as_ref() {
             let tmp =
@@ -267,11 +289,10 @@ impl AppState {
                     }
                 }
             }
-            KeyCode::Char('o') => {
-                self.mode = AppMode::Viewer;
-                self.editor = None;
-                self.invalidate_viewer();
+            KeyCode::Char('o') | KeyCode::Enter => {
+                self.open_viewer();
             }
+            KeyCode::Char('e') => self.export_original(),
             KeyCode::Char('F') if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 if let Some(id) = self.selected_id() {
                     let record = self.selected_record().unwrap();
@@ -285,11 +306,11 @@ impl AppState {
                 self.input_buffer.clear();
             }
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::SHIFT) => {
-                self.prompt_collection_name();
+                self.input_mode = InputMode::CollectionName;
+                self.input_buffer.clear();
             }
-            KeyCode::Delete | KeyCode::Char('d')
-                if key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
+            KeyCode::Delete => self.delete_selected(),
+            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.delete_selected();
             }
             _ => {}
@@ -302,8 +323,19 @@ impl AppState {
             KeyCode::Char('o') => self.mode = AppMode::Library,
             KeyCode::Left => self.move_selection(-1),
             KeyCode::Right if self.viewer_tool == ViewerTool::Navigate => self.move_selection(1),
-            KeyCode::Char('z') => self.viewer_zoom = (self.viewer_zoom + 0.1).min(4.0),
-            KeyCode::Char('x') => self.viewer_zoom = (self.viewer_zoom - 0.1).max(0.2),
+            KeyCode::Char('z') => {
+                self.viewer_zoom = (self.viewer_zoom + 0.1).min(3.0);
+                self.clear_viewer_frame();
+            }
+            KeyCode::Char('x') => {
+                self.viewer_zoom = (self.viewer_zoom - 0.1).max(0.25);
+                self.clear_viewer_frame();
+            }
+            KeyCode::Char('0') => {
+                self.viewer_zoom = 1.0;
+                self.clear_viewer_frame();
+            }
+            KeyCode::Char('a') => self.apply_resize_from_zoom(),
             KeyCode::Char('r') => self.apply_edit(EditOp::Rotate90),
             KeyCode::Char('H') => self.apply_edit(EditOp::FlipHorizontal),
             KeyCode::Char('V') => self.apply_edit(EditOp::FlipVertical),
@@ -325,13 +357,13 @@ impl AppState {
             KeyCode::Char('p') => self.move_selection(-1),
             KeyCode::Char('s') => self.save_edited(),
             KeyCode::Enter => self.apply_tool_region(),
-            KeyCode::Char('j') => self.adjust_region(0, 1),
-            KeyCode::Char('k') => self.adjust_region(0, -1),
+            KeyCode::Char('j') => self.adjust_region(0, 1, key.modifiers),
+            KeyCode::Char('k') => self.adjust_region(0, -1, key.modifiers),
             KeyCode::Char('l') if self.viewer_tool != ViewerTool::Navigate => {
-                self.adjust_region(1, 0)
+                self.adjust_region(1, 0, key.modifiers)
             }
             KeyCode::Char('h') if self.viewer_tool != ViewerTool::Navigate => {
-                self.adjust_region(-1, 0)
+                self.adjust_region(-1, 0, key.modifiers)
             }
             KeyCode::Char('P') => {
                 self.preview_edits = !self.preview_edits;
@@ -394,14 +426,7 @@ impl AppState {
                 self.library_selection = 0;
             }
             InputMode::ImportPath => {
-                let path = PathBuf::from(self.input_buffer.trim());
-                let report = self.library.import_paths(&[path]);
-                self.status_message = format!(
-                    "Imported {} ({} errors)",
-                    report.imported.len(),
-                    report.errors.len()
-                );
-                self.reload_catalog();
+                self.enqueue_import(PathBuf::from(self.input_buffer.trim()));
             }
             InputMode::Rename => {
                 if let Some(record) = self.selected_record() {
@@ -426,6 +451,12 @@ impl AppState {
             }
             InputMode::SetOutputDir => {
                 self.convert_output_dir = PathBuf::from(self.input_buffer.trim());
+            }
+            InputMode::CollectionName => {
+                let name = self.input_buffer.trim().to_string();
+                if !name.is_empty() {
+                    self.add_to_named_collection(&name);
+                }
             }
             InputMode::Normal => {}
         }
@@ -469,20 +500,31 @@ impl AppState {
         }
     }
 
-    fn adjust_region(&mut self, dx: i32, dy: i32) {
+    fn adjust_region(&mut self, dx: i32, dy: i32, mods: crossterm::event::KeyModifiers) {
         let r = &mut self.selection_rect;
+        if mods.contains(crossterm::event::KeyModifiers::SHIFT) {
+            if dx > 0 {
+                r.x = r.x.saturating_add(1);
+            } else if dx < 0 {
+                r.x = r.x.saturating_sub(1);
+            }
+            if dy > 0 {
+                r.y = r.y.saturating_add(1);
+            } else if dy < 0 {
+                r.y = r.y.saturating_sub(1);
+            }
+            return;
+        }
         if dx > 0 {
-            r.width = r.width.saturating_add(1);
+            r.width = r.width.saturating_add(8);
         } else if dx < 0 {
-            r.width = r.width.saturating_sub(1).max(1);
+            r.width = r.width.saturating_sub(8).max(1);
         }
         if dy > 0 {
-            r.height = r.height.saturating_add(1);
+            r.height = r.height.saturating_add(8);
         } else if dy < 0 {
-            r.height = r.height.saturating_sub(1).max(1);
+            r.height = r.height.saturating_sub(8).max(1);
         }
-        r.x = r.x.saturating_add(dx.max(0) as u32);
-        r.y = r.y.saturating_add(dy.max(0) as u32);
     }
 
     fn apply_tool_region(&mut self) {
@@ -527,10 +569,15 @@ impl AppState {
         };
         let format = image_format_from_record(&record.format);
         let name = default_dest_name(&record.original_filename, format);
-        let dest = self.convert_output_dir.join(name);
+        let dest = unique_output_path(&self.convert_output_dir.join(name));
         let _ = std::fs::create_dir_all(&self.convert_output_dir);
         let tmp = std::env::temp_dir().join(format!("image-vault-edit-{}.png", record.id));
-        if ed.save(&tmp, format).is_ok() {
+        let saved = if self.preview_edits {
+            ed.save_visible(&tmp, format)
+        } else {
+            ed.save(&tmp, format)
+        };
+        if saved.is_ok() {
             let options = ConvertOptions {
                 format,
                 jpeg_quality: self.convert_quality,
@@ -578,21 +625,184 @@ impl AppState {
         );
     }
 
-    fn prompt_collection_name(&mut self) {
-        if let Ok(c) = self.library.store.create_collection("Imported") {
-            if let Some(id) = self.selected_id() {
-                let _ = self.library.store.add_to_collection(c.id, id);
+    fn add_to_named_collection(&mut self, name: &str) {
+        let existing = self.collections.iter().find(|c| c.name == name).cloned();
+        let collection = if let Some(c) = existing {
+            c
+        } else {
+            match self.library.store.create_collection(name) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.status_message = e.to_string();
+                    return;
+                }
             }
-            self.reload_catalog();
-            self.status_message = format!("Added to collection {}", c.name);
+        };
+        if let Some(id) = self.selected_id() {
+            let _ = self.library.store.add_to_collection(collection.id, id);
+        }
+        self.reload_catalog();
+        self.status_message = format!("Added to collection {}", collection.name);
+    }
+
+    fn open_viewer(&mut self) {
+        self.mode = AppMode::Viewer;
+        self.editor = None;
+        self.viewer_render_path = None;
+        self.viewer_protocol = None;
+        self.viewer_zoom = 1.0;
+        self.viewer_tag = self.viewer_tag.wrapping_add(1);
+    }
+
+    fn export_original(&mut self) {
+        let Some(record) = self.selected_record() else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&self.convert_output_dir);
+        let dest = unique_output_path(&self.convert_output_dir.join(&record.original_filename));
+        match self.library.export_copy(record.id, &dest) {
+            Ok(()) => {
+                self.status_message = format!("Exported original to {}", dest.display());
+            }
+            Err(e) => self.status_message = e.to_string(),
+        }
+    }
+
+    fn apply_resize_from_zoom(&mut self) {
+        let zoom = self.viewer_zoom;
+        let Some((w, h)) = self.editor.as_ref().map(|ed| ed.current().dimensions()) else {
+            return;
+        };
+        self.apply_edit(EditOp::Resize {
+            width: ((w as f32) * zoom).max(1.0) as u32,
+            height: ((h as f32) * zoom).max(1.0) as u32,
+        });
+    }
+
+    pub fn enqueue_import(&mut self, path: PathBuf) {
+        if path.is_dir() {
+            for entry in walkdir::WalkDir::new(&path)
+                .into_iter()
+                .filter_map(Result::ok)
+            {
+                if entry.path().is_file() {
+                    self.import_queue.push_back(entry.path().to_path_buf());
+                }
+            }
+        } else {
+            self.import_queue.push_back(path);
+        }
+        self.status_message = format!("Import queued ({})", self.import_queue.len());
+    }
+
+    fn pump_import(&mut self) {
+        let Some(path) = self.import_queue.pop_front() else {
+            return;
+        };
+        match self.library.import_file(&path) {
+            Ok(Some(_)) => self.import_stats.0 += 1,
+            Ok(None) => self.import_stats.1 += 1,
+            Err(crate::error::VaultError::Message(msg)) if msg.starts_with("duplicate:") => {
+                self.import_stats.1 += 1;
+            }
+            Err(_) => self.import_stats.2 += 1,
+        }
+        self.reload_catalog();
+        self.status_message = format!(
+            "Import {} ok, {} skipped, {} failed, {} left",
+            self.import_stats.0,
+            self.import_stats.1,
+            self.import_stats.2,
+            self.import_queue.len()
+        );
+    }
+
+    pub fn request_preview(&mut self, path: PathBuf, width: u16, height: u16, slot: RenderSlot) {
+        let ready = match slot {
+            RenderSlot::Viewer => {
+                self.viewer_protocol.is_some() && self.preview_cells == Some((width, height))
+            }
+            RenderSlot::Library => {
+                self.library_protocol.is_some() && self.library_cells == Some((width, height))
+            }
+        };
+        if ready {
+            return;
+        }
+        let tag = match slot {
+            RenderSlot::Viewer => {
+                self.preview_cells = Some((width, height));
+                self.viewer_tag
+            }
+            RenderSlot::Library => {
+                self.library_cells = Some((width, height));
+                self.library_tag
+            }
+        };
+        self.render.request(crate::render::RenderRequest {
+            path,
+            width,
+            height,
+            tag,
+            slot,
+        });
+    }
+
+    pub fn scaled_cells(&self, area_w: u16, area_h: u16) -> (u16, u16) {
+        let w = ((area_w as f32) * self.viewer_zoom).round().max(1.0) as u16;
+        let h = ((area_h as f32) * self.viewer_zoom).round().max(1.0) as u16;
+        (w.min(area_w.max(1)), h.min(area_h.max(1)))
+    }
+
+    pub fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent) {
+        use crossterm::event::{MouseButton, MouseEventKind};
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) if mouse.row <= 2 => {
+                self.mode = match mouse.column {
+                    0..=24 => AppMode::Library,
+                    25..=49 => AppMode::Viewer,
+                    _ => AppMode::Convert,
+                };
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if self.mode == AppMode::Library {
+                    if let Some((origin, _)) = self.list_hit {
+                        if mouse.row > origin {
+                            let index =
+                                self.list_scroll + (mouse.row - origin).saturating_sub(1) as usize;
+                            let len = self.filtered_images().len();
+                            if index < len {
+                                self.library_selection = index;
+                                self.library_protocol = None;
+                                self.library_cells = None;
+                                self.library_tag = self.library_tag.wrapping_add(1);
+                            }
+                        }
+                    }
+                }
+            }
+            MouseEventKind::ScrollUp => {
+                self.library_selection = self.library_selection.saturating_sub(1);
+            }
+            MouseEventKind::ScrollDown => {
+                let max = self.filtered_images().len().saturating_sub(1);
+                if self.library_selection < max {
+                    self.library_selection += 1;
+                }
+            }
+            _ => {}
         }
     }
 
     pub fn poll_background(&mut self) {
+        self.pump_import();
         while let Ok(res) = self.render.results.try_recv() {
             match res {
-                Ok(snap) if snap.tag == self.viewer_tag => {
+                Ok(snap) if snap.slot == RenderSlot::Viewer && snap.tag == self.viewer_tag => {
                     self.viewer_protocol = Some(snap.protocol);
+                }
+                Ok(snap) if snap.slot == RenderSlot::Library && snap.tag == self.library_tag => {
+                    self.library_protocol = Some(snap.protocol);
                 }
                 Ok(_) => {}
                 Err(e) => self.status_message = e.to_string(),

@@ -32,8 +32,9 @@ pub fn draw(f: &mut Frame, app: &AppState, area: ratatui::layout::Rect) {
         Line::from(Span::styled("Supported formats:", accent_style())),
         Line::from(formats),
         Line::from(""),
-        Line::from("Toggle selection in Library with `x`. Press Enter to convert selected."),
-        Line::from("Use `d` to set output directory (default: ~/Downloads/image-vault-export)."),
+        Line::from("Enter writes new files. Existing names gain a numeric suffix."),
+        Line::from("Library originals are not replaced. JPEG quality applies to jpeg only."),
+        Line::from("Empty selection converts the current filtered library list."),
     ];
     let chunks = Layout::default()
         .direction(Direction::Vertical)

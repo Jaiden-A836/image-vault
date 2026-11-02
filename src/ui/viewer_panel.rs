@@ -40,22 +40,17 @@ fn draw_preview(f: &mut Frame, app: &mut AppState, area: Rect) {
     app.ensure_viewer_loaded(&library_path);
     let path = app.viewer_image_path().unwrap_or(library_path);
 
+    let (w, h) = app.scaled_cells(inner.width.max(1), inner.height.max(1));
+    app.request_preview(path, w, h, crate::render::RenderSlot::Viewer);
     if let Some(protocol) = app.viewer_protocol.as_ref() {
         let widget = Image::new(protocol.as_ref());
         f.render_widget(widget, inner);
     } else {
         f.render_widget(
-            Paragraph::new("Loading preview…").style(muted_style()),
+            Paragraph::new("Loading preview… Unicode half-blocks are used when Kitty, Sixel, and iTerm2 are unavailable.")
+                .style(muted_style()),
             inner,
         );
-        let w = inner.width.max(1);
-        let h = inner.height.max(1);
-        app.render.request(crate::render::RenderRequest {
-            path: path.clone(),
-            width: w,
-            height: h,
-            tag: app.viewer_tag,
-        });
     }
 }
 
@@ -80,16 +75,26 @@ fn draw_tools(f: &mut Frame, app: &AppState, area: Rect) {
         .unwrap_or_else(|| "no document".into());
 
     let lines = vec![
-        Line::from(format!("Zoom: {:.0}%", app.viewer_zoom * 100.0)),
+        Line::from(format!(
+            "Zoom: {:.0}% ({:?})",
+            app.viewer_zoom * 100.0,
+            app.render.picker.protocol_type()
+        )),
         Line::from(format!("Tool: {tool}")),
-        Line::from(format!("Region: {:?}", app.selection_rect)),
+        Line::from(format!(
+            "Region x:{} y:{} {}×{} (Shift+hjkl moves)",
+            app.selection_rect.x,
+            app.selection_rect.y,
+            app.selection_rect.width,
+            app.selection_rect.height
+        )),
         Line::from(undo),
         Line::from(""),
         Line::from(Span::styled("Keys", accent_style())),
+        Line::from("z/x/0 zoom | a apply resize"),
         Line::from("r rotate | H/V flip"),
-        Line::from("c crop mode | e erase mode"),
-        Line::from("u undo | y redo | P preview toggle"),
-        Line::from("s save export | n next | p prev"),
+        Line::from("c crop | e erase | Enter apply"),
+        Line::from("u undo | y redo | s export copy"),
     ];
     f.render_widget(Paragraph::new(lines), inner);
 }

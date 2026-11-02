@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use exif::{Reader, Tag};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
@@ -27,6 +28,7 @@ pub fn is_image_path(path: &Path) -> bool {
 pub struct ImportReport {
     pub imported: Vec<Uuid>,
     pub skipped: Vec<PathBuf>,
+    pub duplicates: Vec<PathBuf>,
     pub errors: Vec<(PathBuf, String)>,
 }
 
@@ -52,12 +54,17 @@ impl ImageLibrary {
         if !source.is_file() || !is_image_path(source) {
             return Ok(None);
         }
+        let hash = file_sha256(source)?;
+        if self.store.hash_owner(&hash)?.is_some() {
+            return Err(VaultError::Message(format!("duplicate:{hash}")));
+        }
         let imported_at = Utc::now();
         let (dest, relative) = copy_into_library(&self.paths, source, imported_at)?;
         match build_record(&dest, &relative, source, imported_at) {
             Ok(record) => {
                 let id = record.id;
                 self.store.insert_image(&record)?;
+                self.store.remember_hash(&hash, id)?;
                 Ok(Some(id))
             }
             Err(e) => {
@@ -71,6 +78,7 @@ impl ImageLibrary {
         let mut report = ImportReport {
             imported: Vec::new(),
             skipped: Vec::new(),
+            duplicates: Vec::new(),
             errors: Vec::new(),
         };
         for path in sources {
@@ -78,13 +86,10 @@ impl ImageLibrary {
                 let sub = self.import_directory(path);
                 report.imported.extend(sub.imported);
                 report.skipped.extend(sub.skipped);
+                report.duplicates.extend(sub.duplicates);
                 report.errors.extend(sub.errors);
             } else {
-                match self.import_file(path) {
-                    Ok(Some(id)) => report.imported.push(id),
-                    Ok(None) => report.skipped.push(path.clone()),
-                    Err(e) => report.errors.push((path.clone(), e.to_string())),
-                }
+                classify_import(&mut report, path, self.import_file(path));
             }
         }
         report
@@ -94,6 +99,7 @@ impl ImageLibrary {
         let mut report = ImportReport {
             imported: Vec::new(),
             skipped: Vec::new(),
+            duplicates: Vec::new(),
             errors: Vec::new(),
         };
         for entry in WalkDir::new(dir).into_iter().filter_map(Result::ok) {
@@ -101,11 +107,7 @@ impl ImageLibrary {
             if !path.is_file() {
                 continue;
             }
-            match self.import_file(path) {
-                Ok(Some(id)) => report.imported.push(id),
-                Ok(None) => {}
-                Err(e) => report.errors.push((path.to_path_buf(), e.to_string())),
-            }
+            classify_import(&mut report, path, self.import_file(path));
         }
         report
     }
@@ -118,6 +120,27 @@ impl ImageLibrary {
         fs::copy(self.absolute_path(&record.relative_path), dest)?;
         Ok(())
     }
+}
+
+fn classify_import(report: &mut ImportReport, path: &Path, result: VaultResult<Option<Uuid>>) {
+    match result {
+        Ok(Some(id)) => report.imported.push(id),
+        Ok(None) => {
+            if is_image_path(path) {
+                report.skipped.push(path.to_path_buf());
+            }
+        }
+        Err(VaultError::Message(msg)) if msg.starts_with("duplicate:") => {
+            report.duplicates.push(path.to_path_buf());
+        }
+        Err(e) => report.errors.push((path.to_path_buf(), e.to_string())),
+    }
+}
+
+pub fn file_sha256(path: &Path) -> VaultResult<String> {
+    let bytes = fs::read(path)?;
+    let digest = Sha256::digest(bytes);
+    Ok(format!("{digest:x}"))
 }
 
 fn build_record(
@@ -222,5 +245,9 @@ mod tests {
         let id = lib.import_file(&src).unwrap().expect("imported");
         let record = lib.store.get_image(id).unwrap().unwrap();
         assert!(record.relative_path.contains('/'));
+        let again = lib.import_paths(&[src.clone()]);
+        assert!(again.imported.is_empty());
+        assert_eq!(again.duplicates.len(), 1);
+        assert!(src.exists(), "source file must remain in place");
     }
 }

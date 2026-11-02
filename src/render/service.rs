@@ -10,16 +10,24 @@ use ratatui_image::protocol::Protocol;
 use crate::error::VaultResult;
 use crate::render::cache::ProtocolCache;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderSlot {
+    Library,
+    Viewer,
+}
+
 #[derive(Clone)]
 pub struct RenderRequest {
     pub path: PathBuf,
     pub width: u16,
     pub height: u16,
     pub tag: u64,
+    pub slot: RenderSlot,
 }
 
 pub struct RenderSnapshot {
     pub tag: u64,
+    pub slot: RenderSlot,
     pub protocol: Arc<Protocol>,
 }
 
@@ -51,6 +59,7 @@ impl RenderService {
                             .get_or_insert(&picker_worker, req.path, req.width, req.height)
                             .map(|protocol| RenderSnapshot {
                                 tag: req.tag,
+                                slot: req.slot,
                                 protocol,
                             });
                         let _ = res_tx.send(result);

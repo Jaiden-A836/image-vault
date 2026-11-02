@@ -70,6 +70,11 @@ impl EditDocument {
     }
 
     pub fn save(&self, path: &Path, format: image::ImageFormat) -> VaultResult<()> {
+        self.history.current().save_with_format(path, format)?;
+        Ok(())
+    }
+
+    pub fn save_visible(&self, path: &Path, format: image::ImageFormat) -> VaultResult<()> {
         self.display_image().save_with_format(path, format)?;
         Ok(())
     }

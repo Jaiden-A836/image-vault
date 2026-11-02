@@ -50,7 +50,38 @@ impl MetadataStore {
                 FOREIGN KEY (image_id) REFERENCES images(id)
             );
             CREATE INDEX IF NOT EXISTS idx_images_imported ON images(imported_at);
+            CREATE TABLE IF NOT EXISTS content_hashes (
+                content_hash TEXT PRIMARY KEY NOT NULL,
+                image_id TEXT NOT NULL
+            );
             ",
+        )?;
+        Ok(())
+    }
+
+    pub fn hash_owner(&self, hash: &str) -> VaultResult<Option<Uuid>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT image_id FROM content_hashes WHERE content_hash = ?1")?;
+        let mut rows = stmt.query(params![hash])?;
+        if let Some(row) = rows.next()? {
+            let id = Uuid::parse_str(&row.get::<_, String>(0)?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+            Ok(Some(id))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn remember_hash(&self, hash: &str, id: Uuid) -> VaultResult<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO content_hashes (content_hash, image_id) VALUES (?1, ?2)",
+            params![hash, id.to_string()],
         )?;
         Ok(())
     }

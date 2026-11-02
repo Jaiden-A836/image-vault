@@ -69,9 +69,9 @@ fn draw_body(f: &mut Frame, app: &mut AppState, area: Rect) {
 
 fn draw_status(f: &mut Frame, app: &AppState, area: Rect) {
     let help = match app.mode {
-        AppMode::Library => "Tab: switch | i: import path | f: favorite | /: search | Del: delete | o: open viewer | q: quit",
-        AppMode::Viewer => "←/→: navigate | z/x: zoom | r: rotate | e: erase mode | u/y: undo/redo | s: save | o: library",
-        AppMode::Convert => "f: format | [/]: quality | d: output dir | Enter: convert | o: library",
+        AppMode::Library => "i import | / search | f favorites | x batch | e export original | Del delete | Enter viewer",
+        AppMode::Viewer => "z/x/0 zoom | a resize | r/H/V | c/e crop-erase | u/y undo | s export",
+        AppMode::Convert => "f format | [/] jpeg quality | d folder | Enter convert copies",
     };
     let msg = if app.input_mode != crate::app::InputMode::Normal {
         let label = match app.input_mode {
@@ -79,6 +79,7 @@ fn draw_status(f: &mut Frame, app: &AppState, area: Rect) {
             crate::app::InputMode::ImportPath => "Import",
             crate::app::InputMode::Rename => "Rename",
             crate::app::InputMode::SetOutputDir => "Output dir",
+            crate::app::InputMode::CollectionName => "Collection",
             crate::app::InputMode::Normal => "",
         };
         format!("{label}: {} (Esc cancel, Enter confirm)", app.input_buffer)
