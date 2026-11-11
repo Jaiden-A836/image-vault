@@ -1,6 +1,6 @@
-//! Industrial Forge color palette for the TUI (via `forge-tui`).
+//! Industrial Forge color palette for the TUI (via `forge-ui`).
 
-use forge_tui::rgb;
+use forge_ui::rgb;
 use ratatui::style::Color;
 
 pub const GRAPHITE: Color = Color::Rgb(rgb::GRAPHITE.0, rgb::GRAPHITE.1, rgb::GRAPHITE.2);
