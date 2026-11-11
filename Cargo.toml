@@ -15,6 +15,7 @@ name = "image-vault"
 path = "src/main.rs"
 
 [dependencies]
+forge-tui = { path = "../forge-tui" }
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 crossbeam-channel = "0.5"
