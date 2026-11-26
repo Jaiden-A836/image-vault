@@ -51,6 +51,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
 }
 
 fn main() -> anyhow::Result<()> {
+    // Resolve the palette to what this terminal can show (256 or 16 colors, or none).
+    forge_ui::theme::init_default();
     let options = match parse_args(std::env::args().skip(1)) {
         Ok(Some(options)) => options,
         Ok(None) => {
