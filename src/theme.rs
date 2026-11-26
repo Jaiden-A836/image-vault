@@ -1,41 +1,99 @@
-//! Industrial Forge color palette for the TUI (via `forge-ui`).
+//! Industrial Forge styles for the TUI, resolved through `forge-ui` so they follow the
+//! terminal's color support.
 
-use forge_ui::rgb;
-use ratatui::style::Color;
+use forge_ui::theme as forge;
+use ratatui::style::{Color, Modifier, Style};
 
-pub const GRAPHITE: Color = Color::Rgb(rgb::GRAPHITE.0, rgb::GRAPHITE.1, rgb::GRAPHITE.2);
-pub const SLATE: Color = Color::Rgb(rgb::SLATE.0, rgb::SLATE.1, rgb::SLATE.2);
-pub const BURNT_ORANGE: Color =
-    Color::Rgb(rgb::BURNT_ORANGE.0, rgb::BURNT_ORANGE.1, rgb::BURNT_ORANGE.2);
-pub const RUST_RED: Color = Color::Rgb(rgb::RUST_RED.0, rgb::RUST_RED.1, rgb::RUST_RED.2);
-pub const STEEL: Color = Color::Rgb(rgb::STEEL.0, rgb::STEEL.1, rgb::STEEL.2);
-pub const WARM_LIGHT: Color = Color::Rgb(rgb::WARM_LIGHT.0, rgb::WARM_LIGHT.1, rgb::WARM_LIGHT.2);
-
-pub fn title_style() -> ratatui::style::Style {
-    ratatui::style::Style::default()
-        .fg(WARM_LIGHT)
-        .bg(SLATE)
-        .add_modifier(ratatui::style::Modifier::BOLD)
+pub fn background() -> Color {
+    forge::background()
 }
 
-pub fn accent_style() -> ratatui::style::Style {
-    ratatui::style::Style::default().fg(BURNT_ORANGE)
+pub fn surface() -> Color {
+    forge::surface()
 }
 
-pub fn muted_style() -> ratatui::style::Style {
-    ratatui::style::Style::default().fg(STEEL)
+pub fn raised() -> Color {
+    forge::surface_raised()
 }
 
-pub fn error_style() -> ratatui::style::Style {
-    ratatui::style::Style::default().fg(RUST_RED)
+pub fn accent() -> Color {
+    forge::accent()
 }
 
-pub fn selected_style() -> ratatui::style::Style {
-    ratatui::style::Style::default()
-        .fg(WARM_LIGHT)
-        .bg(BURNT_ORANGE)
+/// Page text on the app background.
+pub fn base() -> Style {
+    Style::new().fg(forge::text()).bg(forge::background())
 }
 
-pub fn panel_style() -> ratatui::style::Style {
-    ratatui::style::Style::default().fg(WARM_LIGHT).bg(GRAPHITE)
+/// Text on a panel.
+pub fn panel() -> Style {
+    Style::new().fg(forge::text()).bg(forge::surface())
+}
+
+pub fn muted() -> Style {
+    Style::new().fg(forge::muted()).bg(forge::surface())
+}
+
+pub fn accent_style() -> Style {
+    Style::new()
+        .fg(forge::accent())
+        .bg(forge::surface())
+        .add_modifier(Modifier::BOLD)
+}
+
+pub fn border() -> Style {
+    Style::new().fg(forge::border()).bg(forge::surface())
+}
+
+pub fn border_focus() -> Style {
+    Style::new().fg(forge::accent()).bg(forge::surface())
+}
+
+/// A clickable control.
+pub fn button() -> Style {
+    Style::new().fg(forge::text()).bg(forge::surface_raised())
+}
+
+/// A control that is switched on, or the main action.
+pub fn button_on() -> Style {
+    forge::emphasis_style().add_modifier(Modifier::BOLD)
+}
+
+/// A control that cannot be used right now.
+pub fn button_off() -> Style {
+    Style::new().fg(forge::muted()).bg(forge::surface())
+}
+
+/// The selected row or cell.
+pub fn selected() -> Style {
+    Style::new()
+        .fg(forge::text())
+        .bg(forge::surface_raised())
+        .add_modifier(forge::highlight_mod() | Modifier::BOLD)
+}
+
+pub fn ok() -> Style {
+    Style::new().fg(forge::ok()).bg(forge::surface())
+}
+
+pub fn warn() -> Style {
+    Style::new().fg(forge::warn()).bg(forge::surface())
+}
+
+pub fn error() -> Style {
+    Style::new().fg(forge::err()).bg(forge::surface())
+}
+
+/// Top and bottom bars.
+pub fn bar() -> Style {
+    forge_ui::chrome::bar_style()
+}
+
+pub fn bar_dim() -> Style {
+    forge_ui::chrome::dim_style()
+}
+
+/// The app name chip.
+pub fn chip() -> Style {
+    forge_ui::chrome::chip_style()
 }

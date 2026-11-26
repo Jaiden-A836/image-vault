@@ -245,7 +245,7 @@ mod tests {
         let id = lib.import_file(&src).unwrap().expect("imported");
         let record = lib.store.get_image(id).unwrap().unwrap();
         assert!(record.relative_path.contains('/'));
-        let again = lib.import_paths(&[src.clone()]);
+        let again = lib.import_paths(std::slice::from_ref(&src));
         assert!(again.imported.is_empty());
         assert_eq!(again.duplicates.len(), 1);
         assert!(src.exists(), "source file must remain in place");

@@ -1,12 +1,12 @@
 use image::ImageFormat;
 use image_vault::convert::{convert_file, parse_format, ConvertOptions};
-use ratatui::layout::Rect;
+use ratatui::layout::Size;
 use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::Resize;
 
 #[test]
 fn halfblocks_fallback_encodes_without_a_graphics_protocol() {
-    let mut picker = Picker::from_fontsize((8, 16));
+    let mut picker = Picker::halfblocks();
     picker.set_protocol_type(ProtocolType::Halfblocks);
     assert_eq!(picker.protocol_type(), ProtocolType::Halfblocks);
     let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
@@ -15,7 +15,7 @@ fn halfblocks_fallback_encodes_without_a_graphics_protocol() {
         image::Rgba([200, 80, 40, 255]),
     ));
     picker
-        .new_protocol(img, Rect::new(0, 0, 8, 4), Resize::Fit(None))
+        .new_protocol(img, Size::new(8, 4), Resize::Fit(None))
         .expect("halfblocks protocol");
 }
 

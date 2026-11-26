@@ -3,4 +3,5 @@
 pub mod cache;
 pub mod service;
 
-pub use service::{RenderRequest, RenderService, RenderSlot, RenderSnapshot};
+pub use cache::{Overlay, PixelRect, RenderSlot, Source, View};
+pub use service::{RenderFailure, RenderRequest, RenderService, RenderSnapshot};

@@ -2,7 +2,9 @@
 
 Image-Vault is a local terminal image library, viewer, and simple editor. Imports are copied into a date-based folder. The original source files are left in place. Metadata lives in SQLite, separate from the image files.
 
-Rendering uses [ratatui-image](https://github.com/ratatui/ratatui-image). At startup the app queries the terminal for Kitty, Sixel, or iTerm2. If none is available, it uses Unicode half-blocks. That fallback is covered by `tests/formats.rs`. This workspace was not used to exercise Kitty, Sixel, or iTerm2 live, and it was not run on Windows or Linux.
+Rendering uses [ratatui-image](https://github.com/ratatui/ratatui-image). At startup the app asks the terminal which graphics protocol it answers (Kitty, Sixel, or iTerm2) and how many pixels one cell is. If the terminal does not answer, it falls back to the environment and then to Unicode half-blocks. `--graphics auto|kitty|iterm2|sixel|halfblocks` overrides the choice. Kitty was exercised against a live terminal (a Rio-based terminal on macOS) and half-blocks through a headless terminal emulator. Sixel and iTerm2 were not exercised live, and the app was not run on Windows or Linux.
+
+Kitty terminals reply to every image they receive. The app adds `q=2` to its Kitty commands (through `forge_ui::QuietKitty`) so those replies are not read as key presses.
 
 ## Install and run
 
@@ -33,20 +35,22 @@ These formats were encoded and opened again in `cargo test` on this machine: PNG
 
 JPEG export has a quality setting (1–100). JPEG has no alpha channel; PNG conversion keeps a fully transparent pixel (tested).
 
-Not supported: HEIC/HEIF, AVIF, JPEG XL, RAW camera files, and animated WebP/GIF playback. EXIF is read when present (JPEG/TIFF). It is not written back.
+Zoom is relative to fit (100% shows the whole picture). Not supported: HEIC/HEIF, AVIF, JPEG XL, RAW camera files, and animated WebP/GIF playback. EXIF is read when present (JPEG/TIFF). It is not written back.
 
 ## Controls
 
-| Area | Keys |
-| --- | --- |
-| Global | `1` `2` `3` or `Tab` switch areas, `q` quit |
-| Library | `i` queue import path or folder, `/` search, `f` favorites, `x` batch select, `e` export original, `Shift+F` favorite, `Shift+N` rename, `Shift+C` collection, `Del` delete, `Enter` open viewer |
-| Viewer | `←` `→` or `n` `p` move, `z` `x` `0` zoom, `a` apply pixel resize, `r` rotate, `H` `V` flip, `c` crop, `e` erase, `h` `j` `k` `l` resize region, `Shift` moves region, `Enter` apply, `u` `y` undo/redo, `P` resize preview, `s` export edit |
-| Convert | `f` format, `[` `]` JPEG quality, `d` output directory, `Enter` convert |
+Everything has a button. The toolbar changes with the screen.
 
-Mouse: click the top bar to change area, click a library row to select it, scroll the library list.
+| Area | Mouse | Keys |
+| --- | --- | --- |
+| Global | click a tab | `1` `2` `3` or `Tab` switch screens, `q` quit |
+| Library | click a thumbnail or row to select, double-click to open, click `[ ]` to check, click a collection chip to filter, wheel to scroll, drop files or folders to import | arrows, `PgUp` `PgDn`, `Home` `End` move; `i` import path, `/` search as you type, `f` favorites filter, `v` grid or list, `x` or `Space` check, `A` check all, `Enter` open, `F` favorite, `N` or `F2` rename, `C` add to collection, `e` export original, `Del` delete (asks first), `Esc` clear checks, search, or collection |
+| Viewer | wheel zooms at the pointer, drag pans a zoomed picture, with Crop or Erase drag marks a region, wheel outside the picture changes image | `←` `→` or `n` `p` change image, `z` `x` `0` zoom and fit, `r` rotate, `H` `V` flip, `c` crop, `e` erase, `h` `j` `k` `l` size the region, `Shift` moves it, `Enter` apply, `a` resize (`50%`, `800`, or `800x600`), `u` `y` undo and redo, `s` save an edited copy, `Esc` back |
+| Convert | click a format chip, click or drag the quality track | `f` format, `[` `]` quality, `d` output folder, `Enter` convert |
 
-The editor side panel shows the active protocol (`Halfblocks`, `Kitty`, `Sixel`, or `Iterm2`).
+Commands act on the checked images, or on the highlighted one when none are checked. Deleting removes the library copy only after a confirmation. The picture shown in the viewer is a region of the edited image, so a marked crop or erase region is drawn on the picture before it is applied.
+
+The Convert screen runs on the interface thread, so a large batch freezes the screen until it finishes.
 
 ## Checks
 
